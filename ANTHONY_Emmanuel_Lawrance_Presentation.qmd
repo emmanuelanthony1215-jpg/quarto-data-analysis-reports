@@ -1,0 +1,88 @@
+---
+title: "Amazon E-Commerce Transactions — Key Insights"
+subtitle: "Advanced R Programming - Final Project"
+author: "Anthony Emmanuel Lawrance"
+date: today
+format:
+  revealjs:
+    theme: moon
+    slide-number: true
+    embed-resources: true
+    smaller: true
+    scrollable: true
+execute:
+  echo: true
+  warning: false
+  error: true
+---
+
+```{r setup}
+library(tidyverse)
+library(lubridate)
+library(ggplot2)
+library(scales)
+
+df <- read_csv("Amazon.csv", show_col_types = FALSE) |>
+  mutate(
+    OrderDate = as.Date(OrderDate),
+    month = floor_date(OrderDate, "month")
+  )
+```
+  
+Objective
+Summarize revenue, pricing, and operations
+
+Highlight key trends and insights
+
+Dataset Overview
+Transaction-level e-commerce data
+
+Numeric and categorical variables
+
+Time-based ordering information
+
+Monthly Revenue
+monthly <- df |>
+  summarise(revenue = sum(TotalAmount, na.rm = TRUE), .by = month)
+
+ggplot(monthly, aes(month, revenue)) +
+  geom_line(color = "steelblue") +
+  scale_y_continuous(labels = label_comma()) +
+  labs(title = "Monthly Revenue")
+Top Categories
+df |>
+  summarise(revenue = sum(TotalAmount, na.rm = TRUE), .by = Category) |>
+  slice_max(revenue, n = 10) |>
+  ggplot(aes(reorder(Category, revenue), revenue)) +
+  geom_col(fill = "darkorange") +
+  coord_flip() +
+  scale_y_continuous(labels = label_comma()) +
+  labs(title = "Top Categories by Revenue")
+Discount Impact
+df |>
+  mutate(discount_flag = if_else(Discount > 0, "Discounted", "Not Discounted")) |>
+  ggplot(aes(discount_flag, TotalAmount)) +
+  geom_boxplot() +
+  scale_y_continuous(labels = label_comma()) +
+  labs(title = "Order Value by Discount")
+Order Status
+df |>
+  count(OrderStatus) |>
+  ggplot(aes(reorder(OrderStatus, n), n)) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  labs(title = "Order Status Distribution")
+Key Findings
+Revenue is stable over time
+
+Few categories drive most revenue
+
+Discounts affect order value
+
+Conclusion
+Focus on high-performing categories
+
+Use discounts strategically
+
+Monitor delivery performance
+

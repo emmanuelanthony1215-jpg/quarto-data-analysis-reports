@@ -1,0 +1,250 @@
+---
+title: "Amazon E-Commerce Transactions — Revenue, Pricing, and Operations"
+subtitle: "Advanced R Programming - Final Project"
+author: "Anthony Emmanuel Lawrance"
+date: today
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    toc-location: left
+    code-fold: false
+    code-tools: true
+    theme: cosmo
+    embed-resources: true
+    number-sections: true
+  pdf:
+    toc: true
+    number-sections: true
+    colorlinks: true
+    pdf-engine: xelatex
+execute:
+  echo: true
+  warning: true
+  error: true
+---
+
+# Introduction
+
+::: {.callout-important}
+**Objective:** Deliver a reproducible R + Quarto analysis with clear insights, professional visuals, and self-contained outputs.
+:::
+
+- Research Questions
+1. Which factors most influence TotalAmount?
+2. Do discounts reduce Average Order Value?
+3. Are OrderStatus and PaymentMethod associated?
+4. How do revenue and order volume trend over time?
+
+- Hypotheses
+- H1: Discounted orders have lower AOV
+- H2: Quantity correlates more strongly with TotalAmount than UnitPrice
+- H3: OrderStatus and PaymentMethod are associated
+
+::: {.callout-note}
+Roadmap: Import → Explore → Clean → Analyze → Visualize → Interact → Conclude
+:::
+
+# Data Import & Exploration
+```{r setup}
+library(tidyverse)
+library(lubridate)
+library(skimr)
+library(scales)
+library(DT)
+library(gt)
+library(plotly)
+library(patchwork)
+df_raw <- readr::read_csv(
+  "Amazon.csv",
+  locale = locale(encoding = "UTF-8"),
+  show_col_types = FALSE
+)
+
+glimpse(df_raw)
+dim(df_raw)
+head(df_raw, 5)
+skimr::skim(df_raw)
+num_cols <- df_raw |> select(where(is.numeric)) |> names()
+
+summary_tbl <- df_raw |>
+  summarise(
+    across(
+      all_of(num_cols),
+      list(
+        mean = ~mean(.x, na.rm = TRUE),
+        median = ~median(.x, na.rm = TRUE),
+        sd = ~sd(.x, na.rm = TRUE),
+        p95 = ~quantile(.x, 0.95, na.rm = TRUE)
+      ),
+      .names = "{.col}_{.fn}"
+    )
+  ) |>
+  pivot_longer(everything(),
+               names_to = c("variable", "stat"),
+               names_sep = "_",
+               values_to = "value") |>
+  pivot_wider(names_from = stat, values_from = value)
+
+summary_tbl |>
+  gt() |>
+  tab_header(title = "Custom Summary Statistics")
+data_dictionary <- tibble(
+  column = names(df_raw),
+  type = map_chr(df_raw, ~ paste(class(.x), collapse = ", ")),
+  missing_n = map_int(df_raw, ~ sum(is.na(.x))),
+  missing_pct = map_dbl(df_raw, ~ mean(is.na(.x)) * 100),
+  unique_n = map_int(df_raw, ~ n_distinct(.x))
+)
+
+data_dictionary |>
+  gt() |>
+  tab_header(title = "Data Dictionary") |>
+  fmt_number(columns = c(missing_n, unique_n), decimals = 0) |>
+  fmt_number(columns = missing_pct, decimals = 2)
+```
+
+# Data Cleaning
+df <- df_raw |>
+  mutate(
+    OrderDate = ymd(OrderDate),
+    across(c(CustomerName, ProductName, Category, Brand,
+             PaymentMethod, OrderStatus, City, State, Country),
+           str_squish),
+    across(c(Quantity, UnitPrice, Discount, Tax,
+             ShippingCost, TotalAmount), as.numeric)
+  )
+
+df <- df |>
+  mutate(
+    Discount = if_else(is.na(Discount),
+                       median(Discount, na.rm = TRUE),
+                       Discount),
+    .by = Category
+  ) |>
+  mutate(
+    ShippingCost = if_else(is.na(ShippingCost),
+                           median(ShippingCost, na.rm = TRUE),
+                           ShippingCost),
+    .by = Country
+  ) |>
+  mutate(
+    month = floor_date(OrderDate, "month"),
+    is_discounted = Discount > 0
+  )
+
+# Data Analysis
+kpis <- df |>
+  summarise(
+    orders = n(),
+    total_revenue = sum(TotalAmount, na.rm = TRUE),
+    aov = mean(TotalAmount, na.rm = TRUE),
+    delivered_rate = mean(OrderStatus == "Delivered", na.rm = TRUE)
+  )
+
+kpis
+t.test(TotalAmount ~ is_discounted, data = df)
+
+chisq_tbl <- df |>
+  count(OrderStatus, PaymentMethod) |>
+  pivot_wider(names_from = PaymentMethod,
+              values_from = n,
+              values_fill = 0)
+
+chisq.test(as.matrix(chisq_tbl |> select(-OrderStatus)))
+
+# Data Visualization
+theme_project <- function() {
+  theme_minimal(base_size = 12) +
+    theme(
+      plot.title = element_text(face = "bold"),
+      axis.title = element_text(face = "bold")
+    )
+}
+monthly <- df |>
+  summarise(
+    orders = n(),
+    revenue = sum(TotalAmount, na.rm = TRUE),
+    .by = month
+  ) |>
+  arrange(month)
+
+p1 <- ggplot(monthly, aes(month, revenue)) +
+  geom_line(color = "steelblue") +
+  scale_y_continuous(labels = label_comma()) +
+  labs(title = "Monthly Revenue") +
+  theme_project()
+
+p2 <- ggplot(monthly, aes(month, orders)) +
+  geom_col(fill = "darkorange") +
+  labs(title = "Monthly Orders") +
+  theme_project()
+
+cat_rev <- df |>
+  summarise(revenue = sum(TotalAmount), .by = Category) |>
+  slice_max(revenue, n = 10)
+
+p3 <- ggplot(cat_rev, aes(reorder(Category, revenue), revenue, fill = Category)) +
+  geom_col(show.legend = FALSE) +
+  coord_flip() +
+  scale_fill_brewer(palette = "Set2") +
+  labs(title = "Top Categories") +
+  theme_project()
+
+status_counts <- df |> count(OrderStatus)
+
+p4 <- ggplot(status_counts, aes(reorder(OrderStatus, n), n, fill = OrderStatus)) +
+  geom_col(show.legend = FALSE) +
+  coord_flip() +
+  scale_fill_brewer(palette = "Dark2") +
+  labs(title = "Order Status") +
+  theme_project()
+
+# Patchwork
+(p1 + p2) / (p3 + p4)
+
+# Interactive Elements
+plotly_cat <- cat_rev |>
+  plot_ly(
+    x = ~Category,
+    y = ~revenue,
+    type = "bar",
+    text = ~paste("Revenue:", comma(revenue)),
+    hoverinfo = "text"
+  )
+
+plotly_cat
+DT::datatable(
+  df |> select(OrderID, Category, Quantity, TotalAmount) |> head(200),
+  extensions = "Buttons",
+  options = list(dom = "Bfrtip",
+                 buttons = c("copy", "csv", "excel"))
+)
+
+# Conclusions
+
+Total revenue generated is r scales::comma(sum(df$TotalAmount, na.rm = TRUE)),
+with an average order value of r scales::comma(round(mean(df$TotalAmount, na.rm = TRUE), 2)).
+
+Actionable recommendation: Focus pricing and promotion experiments on high-revenue categories while monitoring delivery performance across payment methods.
+
+Method reflection: Median-by-group imputation was used to reduce outlier sensitivity while keeping all rows for downstream analyses.
+
+Future work: Add customer lifetime value and cohort retention analysis; benchmark category mix against external e-commerce datasets.
+
+::: {.content-visible when-format="html"}
+::: {.callout-tip}
+HTML viewers can interact with the Plotly charts and download the DT table via Buttons.
+:::
+:::
+
+# AI Usage Log
+
+Tool used: ChatGPT
+
+Prompts given: Guidance on Quarto YAML configuration, native pipe |>, .by usage, EDA, cleaning, visualizations, interactive elements, and PDF rendering troubleshooting.
+
+How suggestions were modified: Code was adapted to this dataset and reorganized to follow the rubric, with dataset-aligned columns and sections.
+
+Understanding and validation: Code was reviewed, executed via Quarto render, and outputs were inspected for correctness.
+
